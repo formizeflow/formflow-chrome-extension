@@ -19,7 +19,10 @@ export function extensionAttributes(o: Pick<FormOptions, "attributes" | "autoAtt
 }
 
 export type MountOptions = FormOptions & {
+  /** d carries slug, formId, versionId, experimentId, variantId, experiments (the last three undefined when no test applies). */
   onReady?: (d: Record<string, unknown>) => void;
+  /** Once, when a test assigned an arm (also holdout and forced). reason: "assigned" | "returning" | "forced" | "holdout". */
+  onAssigned?: (d: { experimentId: string; variantId: string; reason: string; experiments: { experimentId: string; variantId: string }[] }) => void;
   onComplete?: (d: Record<string, unknown>) => void;
   onSkip?: () => void;
   onClose?: () => void;
@@ -43,12 +46,20 @@ export function mountForm(container: HTMLElement, o: MountOptions): { iframe: HT
   iframe.title = o.title ?? "Form";
   iframe.allow = "clipboard-write; camera; microphone; geolocation";
   iframe.style.cssText = "border:0;width:100%;min-height:320px;display:block;color-scheme:normal";
+  let told = false;
+  const assigned = (d: Record<string, unknown>, reason?: string) => {
+    if (told || typeof d.experimentId !== "string" || !o.onAssigned) return;
+    told = true;
+    const variantId = String(d.variantId);
+    o.onAssigned({ experimentId: d.experimentId, variantId, reason: reason ?? String(d.reason ?? "assigned"), experiments: (d.experiments as { experimentId: string; variantId: string }[] | undefined) ?? [{ experimentId: d.experimentId, variantId }] });
+  };
   const on = (ev: MessageEvent) => {
     const e = readEvent(ev, iframe, o.baseUrl);
     if (!e) return;
     const d = e.data;
     switch (e.type) {
-      case "ready": o.onReady?.(d); break;
+      case "ready": assigned(d); o.onReady?.(d); break;
+      case "holdout": assigned(d, "holdout"); break;
       case "resize": if (o.autoResize !== false && typeof d.height === "number") iframe.style.height = `${Math.ceil(d.height)}px`; break;
       case "submit": o.onComplete?.(d); break; // an iframe embed reports a finished form as submit
       case "skip": o.onSkip?.(); break;
